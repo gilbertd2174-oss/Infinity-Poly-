@@ -1,0 +1,113 @@
+name: Build INFINITY POLY (Windows, macOS, Linux - app + VST3)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version for the release (for example 1.0.0). Leave empty to build without a release.'
+        required: false
+        default: ''
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write   # lets the build publish a GitHub Release
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-2022
+          - name: macOS
+            os: macos-14
+          - name: Linux
+            os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.name }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxext-dev libfreetype6-dev libfontconfig1-dev libgl1-mesa-dev xvfb
+
+      - name: Configure
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) GEN="-G Ninja -DCMAKE_BUILD_TYPE=Release" ;;
+            macOS) GEN="-G Xcode" ;;
+            *)     GEN="" ;;
+          esac
+          cmake -S . -B build $GEN -DPOLY_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Self-test (sound, saved settings, window)
+        shell: bash
+        run: |
+          exe=build/PolySelfTest_artefacts/Release/PolySelfTest
+          [ "$RUNNER_OS" = "Windows" ] && exe="$exe.exe"
+          echo "Running $exe"
+          if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$exe" selftest; else "$exe" selftest; fi
+
+      - name: Package
+        shell: bash
+        run: |
+          out=build/InfinityPoly_artefacts/Release
+          mkdir -p "pkg/INFINITY POLY"
+          dest="pkg/INFINITY POLY"
+          cp -R "$out/VST3/INFINITY POLY.vst3" "$dest/"
+          case "$RUNNER_OS" in
+            Windows) cp "$out/Standalone/INFINITY POLY.exe" "$dest/" ;;
+            macOS)   cp -R "$out/Standalone/INFINITY POLY.app" "$dest/"
+                     cp -R "$out/AU/INFINITY POLY.component" "$dest/"
+                     # ad-hoc signature so Apple Silicon Macs will load it (not notarised)
+                     for b in "$dest"/*.app "$dest"/*.vst3 "$dest"/*.component; do codesign --force --deep -s - "$b"; done ;;
+            Linux)   cp "$out/Standalone/INFINITY POLY" "$dest/" ;;
+          esac
+          cp INSTALL.txt "$dest/"
+          cp Resources/Fonts/OFL-*.txt "$dest/"
+          cp selftest/*.png "$dest/" 2>/dev/null || true
+          cd pkg
+          zipname="INFINITY-POLY-${{ matrix.name }}.zip"
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z a -tzip "../$zipname" "INFINITY POLY" > /dev/null
+          elif [ "$RUNNER_OS" = "macOS" ]; then ditto -c -k --keepParent "INFINITY POLY" "../$zipname"
+          else zip -qry "../$zipname" "INFINITY POLY"; fi
+          cd ..; ls -la "$zipname"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: INFINITY-POLY-${{ matrix.name }}
+          path: INFINITY-POLY-${{ matrix.name }}.zip
+
+  release:
+    needs: build
+    if: github.event_name == 'push' || github.event.inputs.version != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Version
+        id: v
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then echo "tag=infinity-poly-v${{ github.event.inputs.version }}" >> "$GITHUB_OUTPUT"
+          else echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"; fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          name: INFINITY POLY ${{ steps.v.outputs.tag }}
+          files: dist/*.zip
+          body: |
+            INFINITY POLY - morphing poly synth. Standalone app + VST3 for Windows, macOS (universal, plus AU) and Linux.
+            Download the zip for your computer and follow INSTALL.txt inside.
