@@ -92,6 +92,13 @@ if(POLY_BUILD_TESTS)
         JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(PolySelfTest PRIVATE InfinityPolyData juce::juce_audio_utils juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags)
+    juce_add_console_app(PolyRenderDemo PRODUCT_NAME "PolyRenderDemo")
+    target_sources(PolyRenderDemo PRIVATE tests/RenderDemo.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+    target_include_directories(PolyRenderDemo PRIVATE Source)
+    target_compile_definitions(PolyRenderDemo PRIVATE
+        JucePlugin_Name="INFINITY POLY" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1)
+    target_link_libraries(PolyRenderDemo PRIVATE InfinityPolyData juce::juce_audio_utils juce::juce_dsp
+        PUBLIC juce::juce_recommended_config_flags)
     enable_testing()
     add_test(NAME PolySelfTest COMMAND PolySelfTest ${CMAKE_BINARY_DIR}/selftest)
 endif()
